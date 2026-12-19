@@ -1,0 +1,102 @@
+/* ============================================
+ * Global Anime Community — Design Tokens
+ * Dark Anime Theme | --z-* Ladder | --navbar-h
+ * ============================================ */
+
+:root {
+  color-scheme: dark;
+
+  /* Typography */
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-arabic: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
+
+  /* Dark Anime Surfaces */
+  --bg-canvas: #0b0d14;
+  --bg-surface: #121624;
+  --bg-elevated: #191f33;
+  --bg-hover: #212942;
+  --bg-overlay: rgba(8, 10, 18, 0.78);
+
+  /* Text Hierarchy */
+  --text-primary: #f1f5f9;
+  --text-secondary: #a8b3cf;
+  --text-muted: #6c7897;
+  --text-inverse: #0b0d14;
+
+  /* Brand & Anime Accents */
+  --accent-primary: #8b5cf6;       /* Electric anime violet */
+  --accent-primary-hover: #7c3aed;
+  --accent-secondary: #ec4899;     /* Sakura magenta */
+  --accent-cyan: #22d3ee;          /* Neon cyan highlight */
+  --accent-soft: rgba(139, 92, 246, 0.16);
+
+  /* Semantic Status Colors */
+  --status-success: #22c55e;
+  --status-warning: #f59e0b;
+  --status-danger: #ef4444;
+  --status-info: #38bdf8;
+  --status-airing: #22c55e;
+  --status-finished: #64748b;
+  --status-upcoming: #a855f7;
+
+  /* Borders & Dividers */
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-default: rgba(148, 163, 184, 0.24);
+  --border-focus: #a78bfa;
+
+  /* Spacing Scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Radii */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-full: 9999px;
+
+  /* Shadows & Glows */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 20px rgba(139, 92, 246, 0.28);
+
+  /* Layout Dimensions */
+  --navbar-h: 4rem;
+  --sidebar-w: 16.5rem;
+  --container-max: 80rem;
+
+  /* Z-Index Ladder (Never use arbitrary integers) */
+  --z-base: 0;
+  --z-sticky: 100;
+  --z-navbar: 200;
+  --z-dropdown: 300;
+  --z-drawer: 400;
+  --z-modal: 500;
+  --z-toast: 600;
+  --z-tooltip: 700;
+
+  /* Motion */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-base: 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
