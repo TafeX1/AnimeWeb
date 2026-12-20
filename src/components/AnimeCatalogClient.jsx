@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp } from './AppProviders';
+import HeroSpotlight from './HeroSpotlight';
 
 function StatusBadge({ status, t }) {
   if (status === 'airing') {
@@ -15,13 +16,47 @@ function StatusBadge({ status, t }) {
   return <span className="badge badge-finished">{t('statusFinished')}</span>;
 }
 
+const AnimeCard = memo(function AnimeCard({ anime, episodesLabel, unknownEps, t }) {
+  return (
+    <Link href={`/anime/${anime.id}`} prefetch className="anime-card">
+      <div className="anime-card-poster-wrap">
+        {anime.poster_url && (
+          <img
+            src={anime.poster_url}
+            alt={anime.title_en}
+            className="anime-card-poster"
+            loading="lazy"
+          />
+        )}
+      </div>
+      <div className="anime-card-body">
+        <h2 className="anime-card-title">{anime.title_en}</h2>
+        <div className="row-wrap">
+          <StatusBadge status={anime.status} t={t} />
+          {anime.age_rating && (
+            <span className="badge">{anime.age_rating.split(' - ')[0]}</span>
+          )}
+        </div>
+        <div className="anime-card-meta">
+          <span>
+            {episodesLabel}: {anime.total_episodes ?? unknownEps}
+          </span>
+        </div>
+      </div>
+    </Link>
+  );
+});
+
 const ANILIST_FALLBACK_QUERY = `
   query ($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $status: MediaStatus) {
     Page(page: $page, perPage: $perPage) {
+      pageInfo { currentPage hasNextPage }
       media(type: ANIME, isAdult: false, sort: $sort, search: $search, status: $status) {
         id
         idMal
         title { english romaji }
+        description(asHtml: false)
+        bannerImage
         coverImage { extraLarge large }
         status
         episodes
@@ -37,7 +72,9 @@ function mapAniListCard(raw) {
   return {
     id: Number(raw?.idMal),
     title_en: raw?.title?.english || raw?.title?.romaji || 'Untitled Anime',
+    synopsis: raw?.description ? String(raw.description).replace(/<[^>]+>/g, '') : null,
     poster_url: raw?.coverImage?.extraLarge || raw?.coverImage?.large || null,
+    banner_image: raw?.bannerImage || raw?.coverImage?.extraLarge || raw?.coverImage?.large || null,
     status: statusMap[raw?.status] || 'finished',
     total_episodes: typeof raw?.episodes === 'number' ? raw.episodes : null,
     age_rating: raw?.isAdult ? 'R-18+' : null,
@@ -49,10 +86,15 @@ function mapJikanCard(raw) {
   return {
     id: Number(raw?.mal_id),
     title_en: raw?.title_english || raw?.title || 'Untitled Anime',
+    synopsis: raw?.synopsis || null,
     poster_url:
       raw?.images?.webp?.large_image_url ||
       raw?.images?.jpg?.large_image_url ||
       raw?.images?.jpg?.image_url ||
+      null,
+    banner_image:
+      raw?.images?.webp?.large_image_url ||
+      raw?.images?.jpg?.large_image_url ||
       null,
     status: status.includes('currently airing')
       ? 'airing'
@@ -64,12 +106,12 @@ function mapJikanCard(raw) {
   };
 }
 
-async function fetchAniListFallback(activeTab, initialQuery) {
+async function fetchAniListFallback(activeTab, initialQuery, page = 1) {
   const variables = initialQuery
-    ? { page: 1, perPage: 24, search: initialQuery, sort: ['SEARCH_MATCH'] }
+    ? { page, perPage: 24, search: initialQuery, sort: ['SEARCH_MATCH'] }
     : activeTab === 'top'
-      ? { page: 1, perPage: 24, sort: ['SCORE_DESC'] }
-      : { page: 1, perPage: 24, sort: ['POPULARITY_DESC'], status: 'RELEASING' };
+      ? { page, perPage: 24, sort: ['SCORE_DESC'] }
+      : { page, perPage: 24, sort: ['POPULARITY_DESC'], status: 'RELEASING' };
 
   const res = await fetch('https://graphql.anilist.co', {
     method: 'POST',
@@ -78,36 +120,69 @@ async function fetchAniListFallback(activeTab, initialQuery) {
   });
   if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
   const json = await res.json();
-  return (json?.data?.Page?.media ?? [])
-    .filter((m) => m?.idMal)
-    .map(mapAniListCard);
+  const pageData = json?.data?.Page;
+  return {
+    items: (pageData?.media ?? []).filter((m) => m?.idMal).map(mapAniListCard),
+    hasNextPage: Boolean(pageData?.pageInfo?.hasNextPage),
+  };
 }
 
-async function fetchJikanFallback(activeTab, initialQuery) {
+async function fetchJikanFallback(activeTab, initialQuery, page = 1) {
   const endpoint = initialQuery
-    ? `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(initialQuery)}&page=1&limit=24&sfw=true`
+    ? `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(initialQuery)}&page=${page}&limit=24&sfw=true`
     : activeTab === 'top'
-      ? 'https://api.jikan.moe/v4/top/anime?page=1&limit=24'
-      : 'https://api.jikan.moe/v4/seasons/now?page=1&limit=24';
+      ? `https://api.jikan.moe/v4/top/anime?page=${page}&limit=24`
+      : `https://api.jikan.moe/v4/seasons/now?page=${page}&limit=24`;
 
   const res = await fetch(endpoint);
   if (!res.ok) throw new Error(`Jikan HTTP ${res.status}`);
   const json = await res.json();
-  return (json?.data ?? []).map(mapJikanCard);
+  return {
+    items: (json?.data ?? []).map(mapJikanCard),
+    hasNextPage: Boolean(json?.pagination?.has_next_page),
+  };
 }
 
-export default function AnimeCatalogClient({ items, activeTab, initialQuery, fetchError }) {
+function mergeUniqueAnime(prevItems, incomingItems) {
+  const seen = new Set(prevItems.map((item) => item.id));
+  const uniqueAdditions = incomingItems.filter((item) => item?.id && !seen.has(item.id));
+  return [...prevItems, ...uniqueAdditions];
+}
+
+export default function AnimeCatalogClient({
+  items,
+  hasNextPage: initialHasNextPage = false,
+  spotlightItems = [],
+  activeTab,
+  initialQuery,
+  fetchError,
+}) {
   const { t } = useApp();
   const router = useRouter();
   const [query, setQuery] = useState(initialQuery || '');
   const [clientItems, setClientItems] = useState(items);
+  const [spotlight, setSpotlight] = useState(spotlightItems);
+  const [hasNextPage, setHasNextPage] = useState(initialHasNextPage);
+  const [page, setPage] = useState(1);
   const [clientError, setClientError] = useState(fetchError);
   const [loadingFallback, setLoadingFallback] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setClientItems(items);
+    setSpotlight(spotlightItems);
+    setHasNextPage(initialHasNextPage);
+    setPage(1);
     setClientError(fetchError);
-  }, [items, fetchError]);
+  }, [items, spotlightItems, initialHasNextPage, fetchError, activeTab, initialQuery]);
 
   useEffect(() => {
     if (!fetchError && items.length > 0) return;
@@ -116,22 +191,26 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
     setLoadingFallback(true);
 
     (async () => {
-      let mapped = [];
+      let result = { items: [], hasNextPage: false };
       try {
-        mapped = await fetchAniListFallback(activeTab, initialQuery);
+        result = await fetchAniListFallback(activeTab, initialQuery, 1);
       } catch {
         // try Jikan as a last resort
       }
-      if (mapped.length === 0) {
+      if (result.items.length === 0) {
         try {
-          mapped = await fetchJikanFallback(activeTab, initialQuery);
+          result = await fetchJikanFallback(activeTab, initialQuery, 1);
         } catch {
-          mapped = [];
+          result = { items: [], hasNextPage: false };
         }
       }
       if (cancelled) return;
-      if (mapped.length > 0) {
-        setClientItems(mapped);
+      if (result.items.length > 0) {
+        setClientItems(result.items);
+        setHasNextPage(result.hasNextPage);
+        if (!initialQuery && spotlightItems.length === 0) {
+          setSpotlight(result.items.slice(0, 6));
+        }
         setClientError('');
       }
     })().finally(() => {
@@ -141,7 +220,56 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
     return () => {
       cancelled = true;
     };
-  }, [activeTab, fetchError, initialQuery, items.length]);
+  }, [activeTab, fetchError, initialQuery, items.length, spotlightItems.length]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasNextPage) return;
+
+    const nextPage = page + 1;
+    setLoadingMore(true);
+
+    try {
+      const params = new URLSearchParams({
+        tab: activeTab,
+        page: String(nextPage),
+        limit: '24',
+      });
+      if (initialQuery) params.set('q', initialQuery);
+
+      let result = null;
+      try {
+        const res = await fetch(`/api/catalog?${params.toString()}`);
+        if (res.ok) {
+          result = await res.json();
+        }
+      } catch {
+        result = null;
+      }
+
+      if (!result?.items?.length) {
+        try {
+          result = await fetchAniListFallback(activeTab, initialQuery, nextPage);
+        } catch {
+          result = await fetchJikanFallback(activeTab, initialQuery, nextPage).catch(() => ({
+            items: [],
+            hasNextPage: false,
+          }));
+        }
+      }
+
+      if (!isMountedRef.current) return;
+
+      if (result?.items?.length > 0) {
+        setClientItems((prev) => mergeUniqueAnime(prev, result.items));
+        setPage(nextPage);
+        setHasNextPage(Boolean(result.hasNextPage));
+      } else {
+        setHasNextPage(false);
+      }
+    } finally {
+      if (isMountedRef.current) setLoadingMore(false);
+    }
+  }, [activeTab, hasNextPage, initialQuery, loadingMore, page]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -158,8 +286,13 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
     router.push(`/?tab=${tab}`);
   };
 
+  const episodesLabel = t('episodesLabel');
+  const unknownEps = t('unknownEps');
+
   return (
     <div className="stack-lg">
+      {!initialQuery && spotlight.length > 0 && <HeroSpotlight slides={spotlight} />}
+
       <section className="surface-card catalog-hero">
         <div>
           <h1 className="catalog-hero-title">{t('heroTitle')}</h1>
@@ -216,47 +349,54 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
         </div>
       </section>
 
-      {clientError && !loadingFallback && <div className="alert-box alert-danger">{clientError}</div>}
+      {clientError && !loadingFallback && (
+        <div className="alert-box alert-danger">{clientError}</div>
+      )}
 
       {loadingFallback ? (
-        <div className="surface-card">
-          <p className="muted-text" style={{ margin: 0 }}>Loading anime...</p>
+        <div className="anime-grid">
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <div key={idx} className="skeleton-card">
+              <div className="skeleton-box skeleton-poster" />
+              <div className="skeleton-box skeleton-line" />
+              <div className="skeleton-box skeleton-line-short" />
+            </div>
+          ))}
         </div>
       ) : clientItems.length === 0 ? (
         <div className="surface-card">
           <p className="muted-text" style={{ margin: 0 }}>{t('noResults')}</p>
         </div>
       ) : (
-        <section className="anime-grid">
-          {clientItems.map((anime) => (
-            <Link key={anime.id} href={`/anime/${anime.id}`} className="anime-card">
-              <div className="anime-card-poster-wrap">
-                {anime.poster_url && (
-                  <img
-                    src={anime.poster_url}
-                    alt={anime.title_en}
-                    className="anime-card-poster"
-                    loading="lazy"
-                  />
-                )}
-              </div>
-              <div className="anime-card-body">
-                <h2 className="anime-card-title">{anime.title_en}</h2>
-                <div className="row-wrap">
-                  <StatusBadge status={anime.status} t={t} />
-                  {anime.age_rating && (
-                    <span className="badge">{anime.age_rating.split(' - ')[0]}</span>
-                  )}
-                </div>
-                <div className="anime-card-meta">
-                  <span>
-                    {t('episodesLabel')}: {anime.total_episodes ?? t('unknownEps')}
-                  </span>
-                </div>
-              </div>
-            </Link>
-          ))}
-        </section>
+        <>
+          <section className="anime-grid">
+            {clientItems.map((anime) => (
+              <AnimeCard
+                key={anime.id}
+                anime={anime}
+                episodesLabel={episodesLabel}
+                unknownEps={unknownEps}
+                t={t}
+              />
+            ))}
+          </section>
+
+          <div className="catalog-load-more">
+            <span className="muted-text">
+              {t('showingCount')}: {clientItems.length}
+            </span>
+            {hasNextPage && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+              >
+                {loadingMore ? t('loadingMore') : t('loadMore')}
+              </button>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

@@ -1,14 +1,21 @@
 /**
- * Jikan API v4 Client & Schema Mapper
- * Maps Jikan responses strictly to `public.anime` and `public.episodes` columns
+ * Anime Metadata Client (AniList GraphQL Primary + Jikan API v4 Fallback)
+ * Maps responses strictly to `public.anime` and `public.episodes` columns
  * defined in `supabase/schema.sql`.
  */
 
+import { unstable_cache } from 'next/cache';
+
 const JIKAN_BASE_URL = 'https://api.jikan.moe/v4';
+const ANILIST_URL = 'https://graphql.anilist.co';
 const DEFAULT_REVALIDATE_SECONDS = 3600;
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function withCache(fn, keyParts, revalidate = DEFAULT_REVALIDATE_SECONDS) {
+  try {
+    return unstable_cache(fn, keyParts, { revalidate });
+  } catch {
+    return fn;
+  }
 }
 
 async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS, timeout = 3500 } = {}) {
@@ -22,6 +29,9 @@ async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS, t
     next: { revalidate },
   });
 
+  if (res.status === 429) {
+    throw new Error('Jikan rate limit (429)');
+  }
   if (!res.ok) {
     throw new Error(`Jikan API error (${res.status}) for ${endpoint}`);
   }
@@ -89,17 +99,35 @@ function extractContentWarnings(raw) {
 }
 
 /**
- * Maps a raw Jikan anime object strictly to `public.anime` columns in `supabase/schema.sql`.
+ * Strips UI-only properties (like `banner_image`) so payloads match `public.anime`
+ * columns in `supabase/schema.sql` 1:1.
+ */
+export function toAnimeSchemaRow(anime) {
+  return {
+    id: Number(anime.id),
+    title_en: anime.title_en,
+    title_jp: anime.title_jp ?? null,
+    title_romaji: anime.title_romaji ?? null,
+    synopsis: anime.synopsis ?? null,
+    poster_url: anime.poster_url ?? null,
+    trailer_youtube_id: anime.trailer_youtube_id ?? null,
+    status: anime.status ?? 'finished',
+    total_episodes: anime.total_episodes ?? null,
+    aired_episodes: Number(anime.aired_episodes ?? 0),
+    broadcast_day: anime.broadcast_day ?? null,
+    age_rating: anime.age_rating ?? null,
+    content_warnings: Array.isArray(anime.content_warnings) ? anime.content_warnings : [],
+    last_synced_at: anime.last_synced_at ?? new Date().toISOString(),
+  };
+}
+
+/**
+ * Maps a raw Jikan anime object to `public.anime` columns (+ optional UI-only `banner_image`).
  */
 export function mapJikanAnimeToSchema(raw) {
   const status = mapJikanStatus(raw?.status);
   const totalEpisodes = typeof raw?.episodes === 'number' ? raw.episodes : null;
-  const airedEpisodes =
-    status === 'finished' && totalEpisodes !== null
-      ? totalEpisodes
-      : typeof raw?.aired?.prop?.from?.year === 'number' && status === 'upcoming'
-        ? 0
-        : 0;
+  const airedEpisodes = status === 'finished' && totalEpisodes !== null ? totalEpisodes : 0;
 
   return {
     id: Number(raw.mal_id),
@@ -111,6 +139,10 @@ export function mapJikanAnimeToSchema(raw) {
       raw?.images?.webp?.large_image_url ||
       raw?.images?.jpg?.large_image_url ||
       raw?.images?.jpg?.image_url ||
+      null,
+    banner_image:
+      raw?.images?.webp?.large_image_url ||
+      raw?.images?.jpg?.large_image_url ||
       null,
     trailer_youtube_id: extractYoutubeId(raw?.trailer),
     status,
@@ -135,8 +167,6 @@ export function mapJikanEpisodeToSchema(animeId, rawEp) {
   };
 }
 
-const ANILIST_URL = 'https://graphql.anilist.co';
-
 function mapAniListMediaToSchema(media) {
   const statusMap = {
     RELEASING: 'airing',
@@ -145,6 +175,13 @@ function mapAniListMediaToSchema(media) {
   };
   const status = statusMap[media?.status] || 'finished';
   const totalEpisodes = typeof media?.episodes === 'number' ? media.episodes : null;
+  const nextEpisodeNum = media?.nextAiringEpisode?.episode;
+  const airedEpisodes =
+    status === 'finished' && totalEpisodes
+      ? totalEpisodes
+      : typeof nextEpisodeNum === 'number' && nextEpisodeNum > 1
+        ? nextEpisodeNum - 1
+        : 0;
 
   return {
     id: Number(media.idMal || media.id),
@@ -153,10 +190,12 @@ function mapAniListMediaToSchema(media) {
     title_romaji: media?.title?.romaji || null,
     synopsis: media?.description ? String(media.description).replace(/<[^>]+>/g, '') : null,
     poster_url: media?.coverImage?.extraLarge || media?.coverImage?.large || null,
+    banner_image:
+      media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || null,
     trailer_youtube_id: media?.trailer?.site === 'youtube' ? media.trailer.id : null,
     status,
     total_episodes: totalEpisodes,
-    aired_episodes: status === 'finished' && totalEpisodes ? totalEpisodes : 0,
+    aired_episodes: airedEpisodes,
     broadcast_day: null,
     age_rating: media?.isAdult ? 'R-18+' : 'PG-13',
     content_warnings: (media?.genres ?? []).slice(0, 5),
@@ -186,15 +225,21 @@ async function fetchAniList(query, variables) {
 const ANILIST_LIST_QUERY = `
   query ($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $status: MediaStatus) {
     Page(page: $page, perPage: $perPage) {
+      pageInfo {
+        currentPage
+        hasNextPage
+      }
       media(type: ANIME, isAdult: false, sort: $sort, search: $search, status: $status) {
         id
         idMal
         title { english romaji native }
         description(asHtml: false)
+        bannerImage
         coverImage { extraLarge large }
         trailer { id site }
         status
         episodes
+        nextAiringEpisode { episode }
         genres
         isAdult
       }
@@ -202,101 +247,29 @@ const ANILIST_LIST_QUERY = `
   }
 `;
 
-function mapAniListList(data) {
-  return (data?.Page?.media ?? []).filter((m) => m.idMal).map(mapAniListMediaToSchema);
+function mapAniListPage(data, fallbackPage) {
+  const pageInfo = data?.Page?.pageInfo;
+  const items = (data?.Page?.media ?? [])
+    .filter((m) => m.idMal)
+    .map(mapAniListMediaToSchema);
+
+  return {
+    items,
+    hasNextPage: Boolean(pageInfo?.hasNextPage),
+    currentPage: Number(pageInfo?.currentPage ?? fallbackPage),
+  };
 }
 
-export async function getSeasonalAnime(page = 1, limit = 24) {
-  // AniList is queried first because Jikan is rate-limited/blocked on many hosts.
-  try {
-    const data = await fetchAniList(ANILIST_LIST_QUERY, {
-      page,
-      perPage: limit,
-      sort: ['POPULARITY_DESC'],
-      status: 'RELEASING',
-    });
-    const items = mapAniListList(data);
-    if (items.length > 0) return items;
-  } catch {
-    // fall through to Jikan
-  }
-  const json = await fetchJikan(`/seasons/now?page=${page}&limit=${limit}`);
-  return (json?.data ?? []).map(mapJikanAnimeToSchema);
-}
-
-export async function getTopAnime(page = 1, limit = 24) {
-  try {
-    const data = await fetchAniList(ANILIST_LIST_QUERY, {
-      page,
-      perPage: limit,
-      sort: ['SCORE_DESC'],
-    });
-    const items = mapAniListList(data);
-    if (items.length > 0) return items;
-  } catch {
-    // fall through to Jikan
-  }
-  const json = await fetchJikan(`/top/anime?page=${page}&limit=${limit}`);
-  return (json?.data ?? []).map(mapJikanAnimeToSchema);
-}
-
-export async function searchAnime(query, page = 1, limit = 24) {
-  const trimmed = String(query ?? '').trim();
-  if (!trimmed) return [];
-  try {
-    const data = await fetchAniList(ANILIST_LIST_QUERY, {
-      page,
-      perPage: limit,
-      search: trimmed,
-      sort: ['SEARCH_MATCH'],
-    });
-    const items = mapAniListList(data);
-    if (items.length > 0) return items;
-  } catch {
-    // fall through to Jikan
-  }
-  const q = encodeURIComponent(trimmed);
-  const json = await fetchJikan(`/anime?q=${q}&page=${page}&limit=${limit}&sfw=true`);
-  return (json?.data ?? []).map(mapJikanAnimeToSchema);
-}
-
-export async function getAnimeById(id) {
-  const malId = Number(id);
-  if (!Number.isFinite(malId) || malId <= 0) return null;
-  try {
-    const data = await fetchAniList(
-      `query ($idMal: Int) {
-        Media(idMal: $idMal, type: ANIME) {
-          id idMal title { english romaji native } description(asHtml: false)
-          coverImage { extraLarge large } trailer { id site } status episodes genres isAdult
-        }
-      }`,
-      { idMal: malId }
-    );
-    if (data?.Media) return mapAniListMediaToSchema(data.Media);
-  } catch {
-    // fall through to Jikan
-  }
-  const json = await fetchJikan(`/anime/${malId}/full`);
-  return json?.data ? mapJikanAnimeToSchema(json.data) : null;
-}
-
-async function fetchAniListEpisodes(malId) {
-  const data = await fetchAniList(
-    `query ($idMal: Int) {
-      Media(idMal: $idMal, type: ANIME) {
-        episodes
-        streamingEpisodes { title }
-      }
-    }`,
-    { idMal: malId }
-  );
-  const media = data?.Media;
+function buildEpisodesFromAniListMedia(malId, media) {
   const total = typeof media?.episodes === 'number' ? media.episodes : 0;
+  const airedSoFar =
+    typeof media?.nextAiringEpisode?.episode === 'number' && media.nextAiringEpisode.episode > 1
+      ? media.nextAiringEpisode.episode - 1
+      : total;
   const titles = (media?.streamingEpisodes ?? [])
     .map((ep) => ep?.title)
     .filter(Boolean);
-  const count = Math.min(Math.max(total, titles.length), 100);
+  const count = Math.min(Math.max(airedSoFar, titles.length), 100);
   if (count <= 0) return [];
   return Array.from({ length: count }, (_, index) => ({
     anime_id: malId,
@@ -306,19 +279,180 @@ async function fetchAniListEpisodes(malId) {
   }));
 }
 
+async function fetchCatalogPageUncached({ tab = 'seasonal', query = '', page = 1, limit = 24 }) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 24));
+  const trimmed = String(query ?? '').trim();
+
+  if (trimmed) {
+    try {
+      const data = await fetchAniList(ANILIST_LIST_QUERY, {
+        page: safePage,
+        perPage: safeLimit,
+        search: trimmed,
+        sort: ['SEARCH_MATCH'],
+      });
+      const result = mapAniListPage(data, safePage);
+      if (result.items.length > 0 || safePage > 1) return result;
+    } catch {
+      // fall through to Jikan
+    }
+    const q = encodeURIComponent(trimmed);
+    const json = await fetchJikan(`/anime?q=${q}&page=${safePage}&limit=${safeLimit}&sfw=true`);
+    return {
+      items: (json?.data ?? []).map(mapJikanAnimeToSchema),
+      hasNextPage: Boolean(json?.pagination?.has_next_page),
+      currentPage: safePage,
+    };
+  }
+
+  if (tab === 'top') {
+    try {
+      const data = await fetchAniList(ANILIST_LIST_QUERY, {
+        page: safePage,
+        perPage: safeLimit,
+        sort: ['SCORE_DESC'],
+      });
+      const result = mapAniListPage(data, safePage);
+      if (result.items.length > 0) return result;
+    } catch {
+      // fall through to Jikan
+    }
+    const json = await fetchJikan(`/top/anime?page=${safePage}&limit=${safeLimit}`);
+    return {
+      items: (json?.data ?? []).map(mapJikanAnimeToSchema),
+      hasNextPage: Boolean(json?.pagination?.has_next_page),
+      currentPage: safePage,
+    };
+  }
+
+  try {
+    const data = await fetchAniList(ANILIST_LIST_QUERY, {
+      page: safePage,
+      perPage: safeLimit,
+      sort: ['POPULARITY_DESC'],
+      status: 'RELEASING',
+    });
+    const result = mapAniListPage(data, safePage);
+    if (result.items.length > 0) return result;
+  } catch {
+    // fall through to Jikan
+  }
+  const json = await fetchJikan(`/seasons/now?page=${safePage}&limit=${safeLimit}`);
+  return {
+    items: (json?.data ?? []).map(mapJikanAnimeToSchema),
+    hasNextPage: Boolean(json?.pagination?.has_next_page),
+    currentPage: safePage,
+  };
+}
+
+export async function getCatalogPage({ tab = 'seasonal', query = '', page = 1, limit = 24 } = {}) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const trimmed = String(query ?? '').trim();
+  const normalizedTab = tab === 'top' ? 'top' : 'seasonal';
+
+  const cachedFetcher = withCache(
+    () => fetchCatalogPageUncached({ tab: normalizedTab, query: trimmed, page: safePage, limit }),
+    ['catalog-page', normalizedTab, trimmed || '_none_', String(safePage), String(limit)],
+    DEFAULT_REVALIDATE_SECONDS
+  );
+
+  return cachedFetcher();
+}
+
+export async function getSeasonalAnime(page = 1, limit = 24) {
+  const res = await getCatalogPage({ tab: 'seasonal', page, limit });
+  return res.items;
+}
+
+export async function getTopAnime(page = 1, limit = 24) {
+  const res = await getCatalogPage({ tab: 'top', page, limit });
+  return res.items;
+}
+
+export async function searchAnime(query, page = 1, limit = 24) {
+  const trimmed = String(query ?? '').trim();
+  if (!trimmed) return [];
+  const res = await getCatalogPage({ query: trimmed, page, limit });
+  return res.items;
+}
+
+async function fetchAnimeDetailsWithEpisodesUncached(malId) {
+  try {
+    const data = await fetchAniList(
+      `query ($idMal: Int) {
+        Media(idMal: $idMal, type: ANIME) {
+          id
+          idMal
+          title { english romaji native }
+          description(asHtml: false)
+          bannerImage
+          coverImage { extraLarge large }
+          trailer { id site }
+          status
+          episodes
+          nextAiringEpisode { episode }
+          streamingEpisodes { title }
+          genres
+          isAdult
+        }
+      }`,
+      { idMal: malId }
+    );
+    if (data?.Media) {
+      return {
+        anime: mapAniListMediaToSchema(data.Media),
+        episodes: buildEpisodesFromAniListMedia(malId, data.Media),
+      };
+    }
+  } catch {
+    // fall through to Jikan
+  }
+
+  const [animeJson, epJson] = await Promise.all([
+    fetchJikan(`/anime/${malId}/full`).catch(() => null),
+    fetchJikan(`/anime/${malId}/episodes?page=1`, { timeout: 3000 }).catch(() => null),
+  ]);
+
+  if (!animeJson?.data) return { anime: null, episodes: [] };
+
+  return {
+    anime: mapJikanAnimeToSchema(animeJson.data),
+    episodes: (epJson?.data ?? []).map((ep) => mapJikanEpisodeToSchema(malId, ep)),
+  };
+}
+
+/**
+ * Fetches full anime details AND episodes in a single cached roundtrip for fast page transitions.
+ */
+export async function getAnimeDetailsWithEpisodes(id) {
+  const malId = Number(id);
+  if (!Number.isFinite(malId) || malId <= 0) return { anime: null, episodes: [] };
+
+  const cachedFetcher = withCache(
+    () => fetchAnimeDetailsWithEpisodesUncached(malId),
+    ['anime-details-full', String(malId)],
+    DEFAULT_REVALIDATE_SECONDS
+  );
+
+  return cachedFetcher();
+}
+
+export async function getAnimeById(id) {
+  const { anime } = await getAnimeDetailsWithEpisodes(id);
+  return anime;
+}
+
 export async function getAnimeEpisodes(id, page = 1) {
   const malId = Number(id);
   if (!Number.isFinite(malId) || malId <= 0) return [];
-  try {
-    const json = await fetchJikan(`/anime/${malId}/episodes?page=${page}`, { timeout: 2500 });
-    const mapped = (json?.data ?? []).map((ep) => mapJikanEpisodeToSchema(malId, ep));
-    if (mapped.length > 0) return mapped;
-  } catch {
-    // fall through to AniList episode fallback
+  if (page === 1) {
+    const { episodes } = await getAnimeDetailsWithEpisodes(malId);
+    return episodes;
   }
-  if (page > 1) return [];
   try {
-    return await fetchAniListEpisodes(malId);
+    const json = await fetchJikan(`/anime/${malId}/episodes?page=${page}`, { timeout: 3000 });
+    return (json?.data ?? []).map((ep) => mapJikanEpisodeToSchema(malId, ep));
   } catch {
     return [];
   }

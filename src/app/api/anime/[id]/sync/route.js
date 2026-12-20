@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAnimeById, getAnimeEpisodes } from '@/lib/jikan';
+import { getAnimeDetailsWithEpisodes, toAnimeSchemaRow } from '@/lib/jikan';
 import { getSupabaseAdmin } from '@/lib/supabase/server';
 
 export async function POST(_request, context) {
@@ -19,10 +19,7 @@ export async function POST(_request, context) {
   }
 
   try {
-    const [anime, episodes] = await Promise.all([
-      getAnimeById(malId),
-      getAnimeEpisodes(malId, 1),
-    ]);
+    const { anime, episodes } = await getAnimeDetailsWithEpisodes(malId);
 
     if (!anime) {
       return NextResponse.json({ error: 'Anime not found on Jikan' }, { status: 404 });
@@ -33,10 +30,10 @@ export async function POST(_request, context) {
         ? anime.total_episodes
         : episodes.length;
 
-    const animePayload = {
+    const animePayload = toAnimeSchemaRow({
       ...anime,
       aired_episodes: Math.max(anime.aired_episodes || 0, airedCount),
-    };
+    });
 
     const { error: animeError } = await admin
       .from('anime')

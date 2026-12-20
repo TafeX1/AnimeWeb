@@ -1,4 +1,4 @@
-import { getSeasonalAnime, getTopAnime, searchAnime } from '@/lib/jikan';
+import { getCatalogPage } from '@/lib/jikan';
 import AnimeCatalogClient from '@/components/AnimeCatalogClient';
 
 export const dynamic = 'force-dynamic';
@@ -8,16 +8,23 @@ export default async function HomePage({ searchParams }) {
   const query = typeof resolved?.q === 'string' ? resolved.q.trim() : '';
   const activeTab = resolved?.tab === 'top' ? 'top' : 'seasonal';
 
-  let items = [];
+  let catalog = { items: [], hasNextPage: false, currentPage: 1 };
+  let spotlightItems = [];
   let fetchError = '';
 
   try {
     if (query) {
-      items = await searchAnime(query);
+      catalog = await getCatalogPage({ query, page: 1, limit: 24 });
     } else if (activeTab === 'top') {
-      items = await getTopAnime();
+      const [topRes, seasonalRes] = await Promise.all([
+        getCatalogPage({ tab: 'top', page: 1, limit: 24 }),
+        getCatalogPage({ tab: 'seasonal', page: 1, limit: 6 }).catch(() => ({ items: [] })),
+      ]);
+      catalog = topRes;
+      spotlightItems = seasonalRes.items.slice(0, 6);
     } else {
-      items = await getSeasonalAnime();
+      catalog = await getCatalogPage({ tab: 'seasonal', page: 1, limit: 24 });
+      spotlightItems = catalog.items.slice(0, 6);
     }
   } catch (err) {
     fetchError = err?.message || 'Unable to load anime catalog right now.';
@@ -25,7 +32,9 @@ export default async function HomePage({ searchParams }) {
 
   return (
     <AnimeCatalogClient
-      items={items}
+      items={catalog.items}
+      hasNextPage={catalog.hasNextPage}
+      spotlightItems={spotlightItems}
       activeTab={activeTab}
       initialQuery={query}
       fetchError={fetchError}

@@ -46,7 +46,10 @@ export default function AnimeDetailsClient({ anime, episodes }) {
         </Link>
       </div>
 
-      {/* Header: Poster + Title + Mini Muted Autoplay Trailer */}
+      {/* Full-Width Top Cinematic Trailer Banner (Scrolls away naturally; hidden if no trailer) */}
+      <TrailerPlayer youtubeId={anime.trailer_youtube_id} title={anime.title_en} />
+
+      {/* Header: Poster + Title + Metadata */}
       <section className="surface-card details-header-grid">
         <div>
           {anime.poster_url && (
@@ -68,8 +71,6 @@ export default function AnimeDetailsClient({ anime, episodes }) {
                 </p>
               )}
             </div>
-
-            <TrailerPlayer youtubeId={anime.trailer_youtube_id} title={anime.title_en} />
           </div>
 
           <div className="row-wrap">

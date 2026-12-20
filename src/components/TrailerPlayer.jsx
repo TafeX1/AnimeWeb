@@ -10,9 +10,8 @@ export default function TrailerPlayer({ youtubeId, title }) {
 
   if (!youtubeId) return null;
 
-  const embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(
-    youtubeId
-  )}?autoplay=1&mute=1&playsinline=1&rel=0&enablejsapi=1`;
+  const encodedId = encodeURIComponent(youtubeId);
+  const embedUrl = `https://www.youtube.com/embed/${encodedId}?autoplay=1&mute=1&playsinline=1&rel=0&controls=0&loop=1&playlist=${encodedId}&enablejsapi=1`;
 
   const toggleMute = () => {
     const iframe = iframeRef.current;
@@ -33,21 +32,24 @@ export default function TrailerPlayer({ youtubeId, title }) {
   };
 
   return (
-    <div className="mini-trailer-card">
+    <section className="trailer-banner-shell" aria-label={`${title} — ${t('trailerTitle')}`}>
       <iframe
         ref={iframeRef}
-        className="mini-trailer-frame"
+        className="trailer-banner-frame"
         src={embedUrl}
         title={`${title} — ${t('trailerTitle')}`}
         allow="autoplay; encrypted-media; picture-in-picture"
         allowFullScreen
       />
-      <div className="mini-trailer-controls">
-        <span>{t('trailerTitle')}</span>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={toggleMute}>
+      <div className="trailer-banner-scrim" />
+
+      <span className="trailer-banner-badge">{t('trailerTitle')}</span>
+
+      <div className="trailer-banner-controls">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={toggleMute}>
           {isMuted ? t('trailerUnmute') : t('trailerMute')}
         </button>
       </div>
-    </div>
+    </section>
   );
 }
