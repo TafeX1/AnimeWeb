@@ -98,7 +98,7 @@ export default function HeroSpotlight({ slides = [] }) {
           )}
 
           <div className="row-wrap" style={{ paddingBlockStart: 'var(--space-1)' }}>
-            <Link href={`/anime/${current.id}`} prefetch className="btn btn-primary btn-sm">
+            <Link href={`/anime/${current.id}`} prefetch className="btn btn-pill-white btn-sm">
               <span>{t('spotlightViewAnime')}</span>
               <span className="dir-flip">→</span>
             </Link>

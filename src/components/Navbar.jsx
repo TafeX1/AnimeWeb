@@ -34,7 +34,8 @@ export default function Navbar() {
     <header ref={navRef} className="navbar-container">
       <nav className="navbar-inner" aria-label="Primary Navigation">
         <Link href="/" className="navbar-brand">
-          <span>AnimeWeb</span>
+          <span style={{ color: 'var(--accent-cyan)', fontSize: '1.15rem' }} aria-hidden="true">✦</span>
+          <span>ANIMEWEB</span>
           <span className="navbar-brand-badge">{t('brandSub')}</span>
         </Link>
 
@@ -58,18 +59,18 @@ export default function Navbar() {
           <NotificationBell />
 
           {user ? (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={signOut}>
+            <button type="button" className="btn btn-pill-outline btn-sm" onClick={signOut}>
               {t('navSignOut')}
             </button>
           ) : (
-            <Link href="/auth" className="btn btn-primary btn-sm">
+            <Link href="/auth" className="btn btn-pill-white btn-sm">
               {t('navSignIn')}
             </Link>
           )}
 
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-pill-outline btn-sm"
             onClick={toggleLang}
             aria-label="Toggle language direction"
           >

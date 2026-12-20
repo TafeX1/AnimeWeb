@@ -18,26 +18,25 @@ function StatusBadge({ status, t }) {
 
 const AnimeCard = memo(function AnimeCard({ anime, episodesLabel, unknownEps, t }) {
   return (
-    <Link href={`/anime/${anime.id}`} prefetch className="anime-card">
-      <div className="anime-card-poster-wrap">
-        {anime.poster_url && (
-          <img
-            src={anime.poster_url}
-            alt={anime.title_en}
-            className="anime-card-poster"
-            loading="lazy"
-          />
-        )}
-      </div>
-      <div className="anime-card-body">
-        <h2 className="anime-card-title">{anime.title_en}</h2>
+    <Link href={`/anime/${anime.id}`} prefetch className="poster-lockup">
+      {anime.poster_url && (
+        <img
+          src={anime.poster_url}
+          alt={anime.title_en}
+          className="poster-lockup__img"
+          loading="lazy"
+        />
+      )}
+      <div className="poster-lockup__scrim" />
+      <div className="poster-lockup__cap">
         <div className="row-wrap">
           <StatusBadge status={anime.status} t={t} />
           {anime.age_rating && (
             <span className="badge">{anime.age_rating.split(' - ')[0]}</span>
           )}
         </div>
-        <div className="anime-card-meta">
+        <h2 className="poster-lockup__title">{anime.title_en}</h2>
+        <div className="poster-lockup__meta">
           <span>
             {episodesLabel}: {anime.total_episodes ?? unknownEps}
           </span>
@@ -308,13 +307,13 @@ export default function AnimeCatalogClient({
             placeholder={t('searchPlaceholder')}
             aria-label={t('searchPlaceholder')}
           />
-          <button type="submit" className="btn btn-primary">
+          <button type="submit" className="btn btn-pill-white">
             {t('searchBtn')}
           </button>
           {initialQuery && (
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-pill-outline"
               onClick={() => handleTabChange('seasonal')}
             >
               {t('clearSearch')}
@@ -322,30 +321,32 @@ export default function AnimeCatalogClient({
           )}
         </form>
 
-        <div className="tabs-bar" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'seasonal' && !initialQuery}
-            className={`tab-btn ${activeTab === 'seasonal' && !initialQuery ? 'is-active' : ''}`}
-            onClick={() => handleTabChange('seasonal')}
-          >
-            {t('tabSeasonal')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'top' && !initialQuery}
-            className={`tab-btn ${activeTab === 'top' && !initialQuery ? 'is-active' : ''}`}
-            onClick={() => handleTabChange('top')}
-          >
-            {t('tabTop')}
-          </button>
-          {initialQuery && (
-            <span className="tab-btn is-active">
-              {t('tabSearch')}: &ldquo;{initialQuery}&rdquo;
-            </span>
-          )}
+        <div>
+          <div className="prof-tablist" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'seasonal' && !initialQuery}
+              className={`prof-tab-pill ${activeTab === 'seasonal' && !initialQuery ? 'is-active' : ''}`}
+              onClick={() => handleTabChange('seasonal')}
+            >
+              {t('tabSeasonal')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'top' && !initialQuery}
+              className={`prof-tab-pill ${activeTab === 'top' && !initialQuery ? 'is-active' : ''}`}
+              onClick={() => handleTabChange('top')}
+            >
+              {t('tabTop')}
+            </button>
+            {initialQuery && (
+              <span className="prof-tab-pill is-active">
+                {t('tabSearch')}: &ldquo;{initialQuery}&rdquo;
+              </span>
+            )}
+          </div>
         </div>
       </section>
 
@@ -388,7 +389,7 @@ export default function AnimeCatalogClient({
             {hasNextPage && (
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-pill-outline"
                 onClick={handleLoadMore}
                 disabled={loadingMore}
               >
