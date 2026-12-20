@@ -55,40 +55,27 @@ export default function HeroSpotlight({ slides = [] }) {
       <div className="spotlight-scrim" />
 
       <div className="spotlight-content">
-        {current.poster_url && (
-          <img
-            src={current.poster_url}
-            alt={current.title_en}
-            className="spotlight-poster"
-          />
-        )}
-
         <div className="spotlight-info">
           <div className="row-wrap">
-            <span className="badge badge-accent">{t('spotlightFeatured')}</span>
-            <span
-              className={`badge ${
-                current.status === 'airing'
-                  ? 'badge-airing'
-                  : current.status === 'upcoming'
-                    ? 'badge-upcoming'
-                    : 'badge-finished'
-              }`}
-            >
+            {current.score && (
+              <span className="frosted-pill is-score">★ {current.score}</span>
+            )}
+            {current.year && <span className="frosted-pill">{current.year}</span>}
+            <span className="frosted-pill">
+              {current.total_episodes ?? t('unknownEps')} {t('episodesLabel')}
+            </span>
+            <span className="frosted-pill">
               {current.status === 'airing'
                 ? t('statusAiring')
                 : current.status === 'upcoming'
                   ? t('statusUpcoming')
                   : t('statusFinished')}
             </span>
-            <span className="badge">
-              {t('episodesLabel')}: {current.total_episodes ?? t('unknownEps')}
-            </span>
-            {current.age_rating && (
-              <span className="badge badge-warning">
-                {current.age_rating.split(' - ')[0]}
+            {(current.content_warnings ?? []).slice(0, 3).map((tag) => (
+              <span key={tag} className="frosted-pill">
+                {tag}
               </span>
-            )}
+            ))}
           </div>
 
           <h2 className="spotlight-title">{current.title_en}</h2>
@@ -98,12 +85,33 @@ export default function HeroSpotlight({ slides = [] }) {
           )}
 
           <div className="row-wrap" style={{ paddingBlockStart: 'var(--space-1)' }}>
-            <Link href={`/anime/${current.id}`} prefetch className="btn btn-pill-white btn-sm">
+            <Link href={`/anime/${current.id}`} prefetch className="btn btn-pill-white">
+              <span>▶</span>
               <span>{t('spotlightViewAnime')}</span>
-              <span className="dir-flip">→</span>
             </Link>
           </div>
         </div>
+
+        {featured.length > 1 && (
+          <div className="row-wrap">
+            <button
+              type="button"
+              className="circle-icon-btn"
+              onClick={goPrev}
+              aria-label={t('spotlightPrev')}
+            >
+              <span className="dir-flip">‹</span>
+            </button>
+            <button
+              type="button"
+              className="circle-icon-btn"
+              onClick={goNext}
+              aria-label={t('spotlightNext')}
+            >
+              <span className="dir-flip">›</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {featured.length > 1 && (
@@ -115,31 +123,15 @@ export default function HeroSpotlight({ slides = [] }) {
                 type="button"
                 role="tab"
                 aria-selected={idx === safeIndex}
-                aria-label={`${item.title_en}`}
+                aria-label={item.title_en}
                 className={`spotlight-dot ${idx === safeIndex ? 'is-active' : ''}`}
                 onClick={() => setActiveIndex(idx)}
               />
             ))}
           </div>
-
-          <div className="row-wrap">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={goPrev}
-              aria-label={t('spotlightPrev')}
-            >
-              <span className="dir-flip">←</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={goNext}
-              aria-label={t('spotlightNext')}
-            >
-              <span className="dir-flip">→</span>
-            </button>
-          </div>
+          <span className="muted-text" style={{ fontSize: 'var(--text-xs)' }}>
+            {t('spotlightFeatured')}
+          </span>
         </div>
       )}
     </section>

@@ -31,15 +31,17 @@ const AnimeCard = memo(function AnimeCard({ anime, episodesLabel, unknownEps, t 
       <div className="poster-lockup__cap">
         <div className="row-wrap">
           <StatusBadge status={anime.status} t={t} />
-          {anime.age_rating && (
-            <span className="badge">{anime.age_rating.split(' - ')[0]}</span>
-          )}
         </div>
         <h2 className="poster-lockup__title">{anime.title_en}</h2>
         <div className="poster-lockup__meta">
           <span>
-            {episodesLabel}: {anime.total_episodes ?? unknownEps}
+            {anime.total_episodes ?? unknownEps} {episodesLabel}
           </span>
+          {anime.score && (
+            <span style={{ color: 'var(--accent-amber)', fontWeight: 700 }}>
+              ★ {anime.score}
+            </span>
+          )}
         </div>
       </div>
     </Link>
@@ -287,10 +289,57 @@ export default function AnimeCatalogClient({
 
   const episodesLabel = t('episodesLabel');
   const unknownEps = t('unknownEps');
+  const carouselRef = useRef(null);
+
+  const scrollCarousel = (direction) => {
+    const el = carouselRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 520, behavior: 'smooth' });
+  };
 
   return (
     <div className="stack-lg">
       {!initialQuery && spotlight.length > 0 && <HeroSpotlight slides={spotlight} />}
+
+      {!initialQuery && clientItems.length > 6 && (
+        <section className="row-section">
+          <div className="row-between">
+            <h2 className="row-section-title">
+              {activeTab === 'top' ? t('tabTop') : t('tabSeasonal')}
+            </h2>
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="circle-icon-btn"
+                onClick={() => scrollCarousel(-1)}
+                aria-label={t('spotlightPrev')}
+              >
+                <span className="dir-flip">‹</span>
+              </button>
+              <button
+                type="button"
+                className="circle-icon-btn"
+                onClick={() => scrollCarousel(1)}
+                aria-label={t('spotlightNext')}
+              >
+                <span className="dir-flip">›</span>
+              </button>
+            </div>
+          </div>
+
+          <div ref={carouselRef} className="carousel-track">
+            {clientItems.slice(0, 12).map((anime) => (
+              <AnimeCard
+                key={`row-${anime.id}`}
+                anime={anime}
+                episodesLabel={episodesLabel}
+                unknownEps={unknownEps}
+                t={t}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="surface-card catalog-hero">
         <div>

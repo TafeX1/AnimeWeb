@@ -3,14 +3,16 @@
 import { useCallback, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useApp } from './AppProviders';
-import TrailerPlayer from './TrailerPlayer';
 import WatchlistTracker from './WatchlistTracker';
 import CommentsThread from './CommentsThread';
 import LiveChatRoom from './LiveChatRoom';
 
 export default function AnimeDetailsClient({ anime, episodes }) {
-  const { t } = useApp();
+  const { lang, t } = useApp();
+  const [activeTab, setActiveTab] = useState('episodes');
   const [selectedEpisode, setSelectedEpisode] = useState(null);
+  const [isMuted, setIsMuted] = useState(true);
+  const iframeRef = useRef(null);
   const syncedRef = useRef(false);
 
   const ensureSynced = useCallback(async () => {
@@ -23,12 +25,23 @@ export default function AnimeDetailsClient({ anime, episodes }) {
     }
   }, [anime?.id]);
 
-  const statusBadgeClass =
-    anime.status === 'airing'
-      ? 'badge-airing'
-      : anime.status === 'upcoming'
-        ? 'badge-upcoming'
-        : 'badge-finished';
+  const toggleMute = () => {
+    const iframe = iframeRef.current;
+    if (iframe?.contentWindow) {
+      const command = isMuted ? 'unMute' : 'mute';
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: command, args: [] }),
+        '*'
+      );
+      if (isMuted) {
+        iframe.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+          '*'
+        );
+      }
+    }
+    setIsMuted((prev) => !prev);
+  };
 
   const statusLabel =
     anime.status === 'airing'
@@ -37,129 +50,258 @@ export default function AnimeDetailsClient({ anime, episodes }) {
         ? t('statusUpcoming')
         : t('statusFinished');
 
+  const encodedYt = anime.trailer_youtube_id ? encodeURIComponent(anime.trailer_youtube_id) : null;
+  const trailerEmbedUrl = encodedYt
+    ? `https://www.youtube.com/embed/${encodedYt}?autoplay=1&mute=1&playsinline=1&rel=0&controls=0&loop=1&playlist=${encodedYt}&enablejsapi=1`
+    : null;
+
+  const backdropImage = anime.banner_image || anime.poster_url;
+
   return (
     <div className="stack-lg">
-      <div>
-        <Link href="/" className="btn btn-secondary btn-sm">
-          <span className="dir-flip">←</span>
-          <span>{t('backToCatalog')}</span>
-        </Link>
-      </div>
+      {/* 1. Full-Bleed Cinematic Hero (anipm.pk style - backdrop trailer or key art fading into #000) */}
+      <section className="anime-hero">
+        {backdropImage && (
+          <img
+            src={backdropImage}
+            alt={anime.title_en}
+            className="anime-hero__media"
+          />
+        )}
 
-      {/* Full-Width Top Cinematic Trailer Banner (Scrolls away naturally; hidden if no trailer) */}
-      <TrailerPlayer youtubeId={anime.trailer_youtube_id} title={anime.title_en} />
+        {trailerEmbedUrl && (
+          <iframe
+            ref={iframeRef}
+            className="anime-hero__video"
+            src={trailerEmbedUrl}
+            title={`${anime.title_en} — ${t('trailerTitle')}`}
+            allow="autoplay; encrypted-media; picture-in-picture"
+            allowFullScreen
+          />
+        )}
 
-      {/* Header: Poster + Title + Metadata */}
-      <section className="surface-card details-header-grid">
-        <div>
-          {anime.poster_url && (
-            <img
-              src={anime.poster_url}
-              alt={anime.title_en}
-              className="details-poster"
-            />
+        <div className="anime-hero__scrim" />
+
+        <div className="anime-hero__top">
+          <Link href="/" className="circle-icon-btn" aria-label={t('backToCatalog')}>
+            <span className="dir-flip">←</span>
+          </Link>
+
+          {trailerEmbedUrl && (
+            <button
+              type="button"
+              className="btn btn-pill-outline btn-sm"
+              onClick={toggleMute}
+            >
+              {isMuted ? `🔇 ${t('trailerUnmute')}` : `🔊 ${t('trailerMute')}`}
+            </button>
           )}
         </div>
 
-        <div className="stack-md">
-          <div className="details-title-row">
-            <div className="details-title-block">
-              <h1 className="details-title">{anime.title_en}</h1>
-              {(anime.title_romaji || anime.title_jp) && (
-                <p className="details-subtitle">
-                  {[anime.title_romaji, anime.title_jp].filter(Boolean).join(' • ')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="row-wrap">
-            <span className={`badge ${statusBadgeClass}`}>{statusLabel}</span>
-            <span className="badge">
-              {t('episodesLabel')}: {anime.total_episodes ?? t('unknownEps')}
-            </span>
-            {anime.broadcast_day && (
-              <span className="badge badge-accent">
-                {t('broadcastDay')}: {anime.broadcast_day}
-              </span>
-            )}
-            {anime.age_rating && (
-              <span className="badge badge-warning">
-                {t('ageRating')}: {anime.age_rating}
-              </span>
-            )}
-          </div>
-
-          <div className="stack-sm">
-            <strong style={{ fontSize: 'var(--text-sm)' }}>{t('contentWarnings')}</strong>
+        <div className="anime-hero__bottom">
+          <div className="anime-hero__info">
             <div className="row-wrap">
-              {anime.content_warnings?.length > 0 ? (
-                anime.content_warnings.map((warn) => (
-                  <span key={warn} className="badge badge-danger">
-                    {warn}
-                  </span>
-                ))
-              ) : (
-                <span className="muted-text">{t('noWarnings')}</span>
+              {anime.score && (
+                <span className="frosted-pill is-score">★ {anime.score}</span>
+              )}
+              {anime.year && <span className="frosted-pill">{anime.year}</span>}
+              <span className="frosted-pill">
+                {anime.total_episodes ?? t('unknownEps')} {t('episodesLabel')}
+              </span>
+              <span className="frosted-pill">{statusLabel}</span>
+              {anime.age_rating && (
+                <span className="frosted-pill">{anime.age_rating.split(' - ')[0]}</span>
+              )}
+              {anime.broadcast_day && (
+                <span className="frosted-pill">{anime.broadcast_day}</span>
               )}
             </div>
-          </div>
 
-          <div className="stack-sm">
-            <strong style={{ fontSize: 'var(--text-sm)' }}>{t('synopsis')}</strong>
-            <p className="muted-text" style={{ margin: 0, whiteSpace: 'pre-line' }}>
-              {anime.synopsis || t('noSynopsis')}
-            </p>
-          </div>
-        </div>
-      </section>
+            <h1 className="anime-hero__title">{anime.title_en}</h1>
 
-      {/* Watchlist Tracker */}
-      <WatchlistTracker anime={anime} onEnsureSynced={ensureSynced} />
+            {(anime.title_romaji || anime.title_jp) && (
+              <p className="muted-text" style={{ margin: 0 }}>
+                {[anime.title_romaji, anime.title_jp].filter(Boolean).join(' • ')}
+              </p>
+            )}
 
-      {/* Episode Discussion Selector (Discussion only - No video streaming) */}
-      <section className="surface-card stack-md">
-        <div className="row-between">
-          <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{t('episodesSection')}</h2>
-          <button
-            type="button"
-            className={`episode-pill ${selectedEpisode === null ? 'is-selected' : ''}`}
-            onClick={() => setSelectedEpisode(null)}
-          >
-            {t('generalThread')}
-          </button>
-        </div>
+            {anime.synopsis && (
+              <p className="spotlight-synopsis">{anime.synopsis}</p>
+            )}
 
-        {episodes.length === 0 ? (
-          <p className="muted-text" style={{ margin: 0 }}>{t('noEpisodesYet')}</p>
-        ) : (
-          <div className="episodes-grid">
-            {episodes.map((ep) => (
+            <div className="row-wrap">
               <button
-                key={ep.episode_number}
                 type="button"
-                className={`episode-pill ${
-                  selectedEpisode === ep.episode_number ? 'is-selected' : ''
-                }`}
-                onClick={() => setSelectedEpisode(ep.episode_number)}
-                title={ep.title || `${t('episodeLabel')} ${ep.episode_number}`}
+                className="btn btn-pill-white"
+                onClick={() => setActiveTab('episodes')}
               >
-                {t('episodeLabel')} {ep.episode_number}
+                <span>▶</span>
+                <span>{t('episodesSection')}</span>
               </button>
-            ))}
+              <button
+                type="button"
+                className="btn btn-pill-outline"
+                onClick={() => setActiveTab('details')}
+              >
+                <span>+</span>
+                <span>{t('watchlistTitle')}</span>
+              </button>
+              <a
+                href={`https://myanimelist.net/anime/${anime.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-pill-outline btn-sm"
+              >
+                MAL
+              </a>
+            </div>
           </div>
-        )}
+        </div>
       </section>
 
-      {/* Two Distinct Chat Systems: Threaded Comments + Per-Anime Live Chat */}
-      <div className="details-columns">
+      {/* 2. Full-Width Underline Tab Bar */}
+      <div className="underline-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'episodes'}
+          className={`underline-tab ${activeTab === 'episodes' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('episodes')}
+        >
+          <span>{t('episodesSection')}</span>
+          <span className="badge">{episodes.length}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'comments'}
+          className={`underline-tab ${activeTab === 'comments' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('comments')}
+        >
+          <span>{t('commentsTitle')}</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'chat'}
+          className={`underline-tab ${activeTab === 'chat' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('chat')}
+        >
+          <span>{t('liveChatTitle')}</span>
+          <span className="badge badge-airing">Live</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'details'}
+          className={`underline-tab ${activeTab === 'details' ? 'is-active' : ''}`}
+          onClick={() => setActiveTab('details')}
+        >
+          <span>{lang === 'ar' ? 'التفاصيل والقائمة' : 'Details & Watchlist'}</span>
+        </button>
+      </div>
+
+      {/* 3. Tab Panels */}
+      {activeTab === 'episodes' && (
+        <div className="stack-lg">
+          <section className="surface-card stack-md">
+            <div className="row-between">
+              <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{t('episodesSection')}</h2>
+              <button
+                type="button"
+                className={`btn btn-sm ${selectedEpisode === null ? 'btn-pill-white' : 'btn-pill-outline'}`}
+                onClick={() => setSelectedEpisode(null)}
+              >
+                {t('generalThread')}
+              </button>
+            </div>
+
+            {episodes.length === 0 ? (
+              <p className="muted-text" style={{ margin: 0 }}>{t('noEpisodesYet')}</p>
+            ) : (
+              <div className="ep-cards-grid">
+                {episodes.map((ep) => {
+                  const isSelected = selectedEpisode === ep.episode_number;
+                  return (
+                    <button
+                      key={ep.episode_number}
+                      type="button"
+                      className={`ep-card ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => setSelectedEpisode(ep.episode_number)}
+                    >
+                      <div className="ep-card__thumb">
+                        <span className="ep-card__num-pill">
+                          EP {ep.episode_number}
+                        </span>
+                        <span>{String(ep.episode_number).padStart(2, '0')}</span>
+                      </div>
+                      <div className="stack-sm" style={{ justifyContent: 'center' }}>
+                        <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-primary)' }}>
+                          {t('episodeLabel')} {ep.episode_number}
+                        </strong>
+                        <span className="muted-text" style={{ fontSize: 'var(--text-xs)' }}>
+                          {ep.title || (lang === 'ar' ? 'اضغط لفتح نقاش الحلقة' : 'Click to open episode discussion')}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <CommentsThread
+            animeId={anime.id}
+            episodeNumber={selectedEpisode}
+            onEnsureSynced={ensureSynced}
+          />
+        </div>
+      )}
+
+      {activeTab === 'comments' && (
         <CommentsThread
           animeId={anime.id}
           episodeNumber={selectedEpisode}
           onEnsureSynced={ensureSynced}
         />
+      )}
+
+      {activeTab === 'chat' && (
         <LiveChatRoom animeId={anime.id} onEnsureSynced={ensureSynced} />
-      </div>
+      )}
+
+      {activeTab === 'details' && (
+        <div className="stack-lg">
+          <WatchlistTracker anime={anime} onEnsureSynced={ensureSynced} />
+
+          <section className="surface-card stack-md">
+            <div className="stack-sm">
+              <strong style={{ fontSize: 'var(--text-sm)' }}>{t('contentWarnings')}</strong>
+              <div className="row-wrap">
+                {anime.content_warnings?.length > 0 ? (
+                  anime.content_warnings.map((warn) => (
+                    <span key={warn} className="badge badge-danger">
+                      {warn}
+                    </span>
+                  ))
+                ) : (
+                  <span className="muted-text">{t('noWarnings')}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="stack-sm">
+              <strong style={{ fontSize: 'var(--text-sm)' }}>{t('synopsis')}</strong>
+              <p className="muted-text" style={{ margin: 0, whiteSpace: 'pre-line' }}>
+                {anime.synopsis || t('noSynopsis')}
+              </p>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

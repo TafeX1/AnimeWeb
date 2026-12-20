@@ -145,6 +145,8 @@ export function mapJikanAnimeToSchema(raw) {
       raw?.images?.jpg?.large_image_url ||
       null,
     trailer_youtube_id: extractYoutubeId(raw?.trailer),
+    score: typeof raw?.score === 'number' ? Number(raw.score.toFixed(1)) : null,
+    year: raw?.year ?? raw?.aired?.prop?.from?.year ?? null,
     status,
     total_episodes: totalEpisodes,
     aired_episodes: airedEpisodes,
@@ -193,6 +195,8 @@ function mapAniListMediaToSchema(media) {
     banner_image:
       media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || null,
     trailer_youtube_id: media?.trailer?.site === 'youtube' ? media.trailer.id : null,
+    score: typeof media?.averageScore === 'number' ? Number((media.averageScore / 10).toFixed(1)) : null,
+    year: media?.seasonYear ?? null,
     status,
     total_episodes: totalEpisodes,
     aired_episodes: airedEpisodes,
@@ -239,6 +243,8 @@ const ANILIST_LIST_QUERY = `
         trailer { id site }
         status
         episodes
+        averageScore
+        seasonYear
         nextAiringEpisode { episode }
         genres
         isAdult
@@ -391,6 +397,8 @@ async function fetchAnimeDetailsWithEpisodesUncached(malId) {
           trailer { id site }
           status
           episodes
+          averageScore
+          seasonYear
           nextAiringEpisode { episode }
           streamingEpisodes { title }
           genres
