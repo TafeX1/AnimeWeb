@@ -143,3 +143,26 @@ A concise, reusable engineering reference of real bugs encountered and fixed in 
 - **Root Cause:** Local agent tooling files weren't gitignored, and production env assumptions weren't asserted at startup.
 - **Exact Fix / Pattern to Reuse:** Keep `.claude/` and local agent scratch files out of commits (`git add src/`), and document required production env vars (`NEXT_PUBLIC_ADSENSE_ID`, `PRO_UNLOCK_SECRET`, `VIEW_HASH_SALT`) in `.env.example`.
 - **Prevention Rule:** Add local AI/editor directories to `.gitignore`, and explicitly surface/validate production-required environment variables rather than silently falling back.
+
+### 14. Vercel Deployment Pitfalls & Unreachable Third-Party APIs
+- **Issue / Symptom:**
+  1. The production site kept showing `fetch failed` and an empty catalog even after "fixing" the code and clicking **Redeploy** in Vercel.
+  2. `Jikan` (`api.jikan.moe`) timed out from the local network and failed on Vercel too, so the old Jikan-only catalog page rendered `fetch failed` + "No anime found".
+  3. Deployment URLs (`anime-xxx.vercel.app`, branch aliases) returned a Vercel **Login** page instead of the app because Deployment Protection (`vercel_authentication`) was enabled.
+- **Root Cause:**
+  1. Vercel's **Redeploy** rebuilds the *same old commit* of the selected deployment (e.g. `Initial commit`) — it does NOT deploy the latest `main`. The deployment preview and live HTML still contained the old JS chunk (`app/page-<oldhash>.js`), and GitHub showed no Vercel checks/deployments on the latest commit (Git integration was not deploying pushes).
+  2. Relying on a single external API with no fast timeout/fallback makes the whole page fail when that API is blocked or slow on the host/network.
+- **Exact Fix / Pattern to Reuse:**
+  - Identify which build is actually live by comparing the JS chunk hash in the served HTML (`app/page-<hash>.js`) with the local `.next/static/chunks/app/page-*.js`, and remember a failed SSR `alert-box` appears in initial HTML even if a client fallback later recovers.
+  - Verify the deployed commit: open Vercel → Deployment Details → Source; it must show the expected commit SHA/message (not `Initial commit`), and check GitHub commit statuses for Vercel checks.
+  - Deploy explicitly from the repo root with Vercel CLI:
+    ```bash
+    npx --yes vercel@latest login            # device URL, approve in browser if needed
+    npx --yes vercel@latest link --yes --project <project-name> --scope <team-slug>
+    npx --yes vercel@latest --prod --yes     # uploads local code, builds, aliases production domain
+    ```
+    Vercel CLI creates `.env.local` and appends `.vercel` + `.env*` to `.gitignore` — keep that in the same commit.
+  - Prefer the reachable API as primary and keep the other as fallback on **both** server and browser. Here: AniList GraphQL (`https://graphql.anilist.co`, supports browser CORS `Access-Control-Allow-Origin: *`) primary, Jikan fallback; use short `AbortSignal.timeout(...)` (2.5–5s) and wrap fetch errors with `err.cause?.code || err.message`.
+  - Test APIs directly before debugging the app (`curl.exe -m 15 -i ...`, including an `OPTIONS` preflight with `Origin` for browser calls), then verify full pages locally with `npm run build` + `next start -p 3011` and curl the rendered HTML for cards/alert text.
+  - Protected deployment URLs return Vercel login; verify the **public production domain** (`https://<project>.vercel.app`) or use `vercel curl <url>` for protected deployments.
+- **Prevention Rule:** Never assume `Redeploy` deployed your latest push — check the deployment's Source commit/chunk hash. Never depend on one third-party API; use a fast timeout + independent fallback (AniList primary, Jikan fallback) on server and client, and verify live output after every deploy.
