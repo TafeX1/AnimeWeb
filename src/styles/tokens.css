@@ -23,42 +23,44 @@
   --leading-normal: 1.5;
   --leading-relaxed: 1.65;
 
-  /* Dark Cinematic Surfaces */
-  --bg-canvas: #07090f;
-  --bg-surface: #0f1320;
-  --bg-elevated: #161c2e;
-  --bg-glass: rgba(15, 19, 32, 0.72);
-  --bg-hover: #1e263d;
-  --bg-overlay: rgba(5, 7, 13, 0.82);
+  /* Cinema-Dark OLED Surfaces */
+  --bg-canvas: #000000;
+  --bg-surface: #0b0c10;
+  --bg-elevated: #14161d;
+  --bg-glass: rgba(11, 12, 16, 0.78);
+  --bg-hover: #1d202b;
+  --bg-overlay: rgba(0, 0, 0, 0.84);
 
   /* Text Hierarchy */
-  --text-primary: #f4f7fb;
-  --text-secondary: #a8b4d0;
-  --text-muted: #6e7b9b;
-  --text-inverse: #07090f;
+  --text-primary: #ffffff;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --text-inverse: #000000;
 
   /* Brand & Anime Accents */
   --accent-primary: #8b5cf6;
   --accent-primary-hover: #7c3aed;
-  --accent-secondary: #ec4899;
-  --accent-cyan: #22d3ee;
+  --accent-secondary: #f472b6;
+  --accent-cyan: #2dd4bf;
+  --accent-sky: #38bdf8;
+  --accent-amber: #fbbf24;
   --accent-soft: rgba(139, 92, 246, 0.16);
-  --accent-gradient: linear-gradient(135deg, #8b5cf6 0%, #6366f1 50%, #22d3ee 100%);
+  --accent-gradient: linear-gradient(135deg, #2dd4bf 0%, #8b5cf6 55%, #f472b6 100%);
 
   /* Semantic Status Colors */
-  --status-success: #22c55e;
-  --status-warning: #f59e0b;
+  --status-success: #34d399;
+  --status-warning: #fbbf24;
   --status-danger: #ef4444;
   --status-info: #38bdf8;
-  --status-airing: #22c55e;
-  --status-finished: #64748b;
-  --status-upcoming: #a855f7;
+  --status-airing: #34d399;
+  --status-finished: #71717a;
+  --status-upcoming: #c084fc;
 
-  /* Borders & Crisp Glows */
-  --border-subtle: rgba(148, 163, 184, 0.12);
-  --border-default: rgba(148, 163, 184, 0.22);
-  --border-glow: rgba(139, 92, 246, 0.45);
-  --border-focus: #a78bfa;
+  /* Borders & Crisp Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-default: rgba(255, 255, 255, 0.16);
+  --border-glow: rgba(45, 212, 191, 0.45);
+  --border-focus: #2dd4bf;
 
   /* Spacing Scale */
   --space-1: 0.25rem;

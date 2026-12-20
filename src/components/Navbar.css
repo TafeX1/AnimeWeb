@@ -3,9 +3,9 @@
   inset-block-start: 0;
   inset-inline: 0;
   z-index: var(--z-navbar);
-  min-height: var(--navbar-h);
-  background-color: rgba(18, 22, 36, 0.92);
-  backdrop-filter: blur(12px);
+  min-height: 3.5rem;
+  background-color: rgba(0, 0, 0, 0.76);
+  backdrop-filter: blur(16px);
   border-block-end: 1px solid var(--border-subtle);
 }
 
