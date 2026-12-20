@@ -11,14 +11,14 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS } = {}) {
+async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS, timeout = 3500 } = {}) {
   const url = `${JIKAN_BASE_URL}${endpoint}`;
   const res = await fetch(url, {
     headers: {
       Accept: 'application/json',
       'User-Agent': 'AnimeWeb-Community/1.0 (+https://animeweb-sandy.vercel.app)',
     },
-    signal: AbortSignal.timeout(3500),
+    signal: AbortSignal.timeout(timeout),
     next: { revalidate },
   });
 
@@ -165,13 +165,19 @@ function mapAniListMediaToSchema(media) {
 }
 
 async function fetchAniList(query, variables) {
-  const res = await fetch(ANILIST_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(4500),
-    next: { revalidate: DEFAULT_REVALIDATE_SECONDS },
-  });
+  let res;
+  try {
+    res = await fetch(ANILIST_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(5000),
+      next: { revalidate: DEFAULT_REVALIDATE_SECONDS },
+    });
+  } catch (err) {
+    const detail = err?.cause?.code || err?.cause?.message || err?.message || 'network error';
+    throw new Error(`AniList request failed: ${detail}`);
+  }
   if (!res.ok) throw new Error(`AniList fallback error (${res.status})`);
   const json = await res.json();
   return json?.data;
@@ -196,60 +202,68 @@ const ANILIST_LIST_QUERY = `
   }
 `;
 
+function mapAniListList(data) {
+  return (data?.Page?.media ?? []).filter((m) => m.idMal).map(mapAniListMediaToSchema);
+}
+
 export async function getSeasonalAnime(page = 1, limit = 24) {
+  // AniList is queried first because Jikan is rate-limited/blocked on many hosts.
   try {
-    const json = await fetchJikan(`/seasons/now?page=${page}&limit=${limit}`);
-    return (json?.data ?? []).map(mapJikanAnimeToSchema);
-  } catch {
     const data = await fetchAniList(ANILIST_LIST_QUERY, {
       page,
       perPage: limit,
       sort: ['POPULARITY_DESC'],
       status: 'RELEASING',
     });
-    return (data?.Page?.media ?? []).filter((m) => m.idMal).map(mapAniListMediaToSchema);
+    const items = mapAniListList(data);
+    if (items.length > 0) return items;
+  } catch {
+    // fall through to Jikan
   }
+  const json = await fetchJikan(`/seasons/now?page=${page}&limit=${limit}`);
+  return (json?.data ?? []).map(mapJikanAnimeToSchema);
 }
 
 export async function getTopAnime(page = 1, limit = 24) {
   try {
-    const json = await fetchJikan(`/top/anime?page=${page}&limit=${limit}`);
-    return (json?.data ?? []).map(mapJikanAnimeToSchema);
-  } catch {
     const data = await fetchAniList(ANILIST_LIST_QUERY, {
       page,
       perPage: limit,
       sort: ['SCORE_DESC'],
     });
-    return (data?.Page?.media ?? []).filter((m) => m.idMal).map(mapAniListMediaToSchema);
+    const items = mapAniListList(data);
+    if (items.length > 0) return items;
+  } catch {
+    // fall through to Jikan
   }
+  const json = await fetchJikan(`/top/anime?page=${page}&limit=${limit}`);
+  return (json?.data ?? []).map(mapJikanAnimeToSchema);
 }
 
 export async function searchAnime(query, page = 1, limit = 24) {
   const trimmed = String(query ?? '').trim();
-  const q = encodeURIComponent(trimmed);
-  if (!q) return [];
+  if (!trimmed) return [];
   try {
-    const json = await fetchJikan(`/anime?q=${q}&page=${page}&limit=${limit}&sfw=true`);
-    return (json?.data ?? []).map(mapJikanAnimeToSchema);
-  } catch {
     const data = await fetchAniList(ANILIST_LIST_QUERY, {
       page,
       perPage: limit,
       search: trimmed,
       sort: ['SEARCH_MATCH'],
     });
-    return (data?.Page?.media ?? []).filter((m) => m.idMal).map(mapAniListMediaToSchema);
+    const items = mapAniListList(data);
+    if (items.length > 0) return items;
+  } catch {
+    // fall through to Jikan
   }
+  const q = encodeURIComponent(trimmed);
+  const json = await fetchJikan(`/anime?q=${q}&page=${page}&limit=${limit}&sfw=true`);
+  return (json?.data ?? []).map(mapJikanAnimeToSchema);
 }
 
 export async function getAnimeById(id) {
   const malId = Number(id);
   if (!Number.isFinite(malId) || malId <= 0) return null;
   try {
-    const json = await fetchJikan(`/anime/${malId}/full`);
-    return json?.data ? mapJikanAnimeToSchema(json.data) : null;
-  } catch {
     const data = await fetchAniList(
       `query ($idMal: Int) {
         Media(idMal: $idMal, type: ANIME) {
@@ -259,13 +273,53 @@ export async function getAnimeById(id) {
       }`,
       { idMal: malId }
     );
-    return data?.Media ? mapAniListMediaToSchema(data.Media) : null;
+    if (data?.Media) return mapAniListMediaToSchema(data.Media);
+  } catch {
+    // fall through to Jikan
   }
+  const json = await fetchJikan(`/anime/${malId}/full`);
+  return json?.data ? mapJikanAnimeToSchema(json.data) : null;
+}
+
+async function fetchAniListEpisodes(malId) {
+  const data = await fetchAniList(
+    `query ($idMal: Int) {
+      Media(idMal: $idMal, type: ANIME) {
+        episodes
+        streamingEpisodes { title }
+      }
+    }`,
+    { idMal: malId }
+  );
+  const media = data?.Media;
+  const total = typeof media?.episodes === 'number' ? media.episodes : 0;
+  const titles = (media?.streamingEpisodes ?? [])
+    .map((ep) => ep?.title)
+    .filter(Boolean);
+  const count = Math.min(Math.max(total, titles.length), 100);
+  if (count <= 0) return [];
+  return Array.from({ length: count }, (_, index) => ({
+    anime_id: malId,
+    episode_number: index + 1,
+    title: titles[index] || null,
+    aired_at: null,
+  }));
 }
 
 export async function getAnimeEpisodes(id, page = 1) {
   const malId = Number(id);
   if (!Number.isFinite(malId) || malId <= 0) return [];
-  const json = await fetchJikan(`/anime/${malId}/episodes?page=${page}`);
-  return (json?.data ?? []).map((ep) => mapJikanEpisodeToSchema(malId, ep));
+  try {
+    const json = await fetchJikan(`/anime/${malId}/episodes?page=${page}`, { timeout: 2500 });
+    const mapped = (json?.data ?? []).map((ep) => mapJikanEpisodeToSchema(malId, ep));
+    if (mapped.length > 0) return mapped;
+  } catch {
+    // fall through to AniList episode fallback
+  }
+  if (page > 1) return [];
+  try {
+    return await fetchAniListEpisodes(malId);
+  } catch {
+    return [];
+  }
 }

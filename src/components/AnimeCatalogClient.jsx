@@ -15,6 +15,87 @@ function StatusBadge({ status, t }) {
   return <span className="badge badge-finished">{t('statusFinished')}</span>;
 }
 
+const ANILIST_FALLBACK_QUERY = `
+  query ($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $status: MediaStatus) {
+    Page(page: $page, perPage: $perPage) {
+      media(type: ANIME, isAdult: false, sort: $sort, search: $search, status: $status) {
+        id
+        idMal
+        title { english romaji }
+        coverImage { extraLarge large }
+        status
+        episodes
+        genres
+        isAdult
+      }
+    }
+  }
+`;
+
+function mapAniListCard(raw) {
+  const statusMap = { RELEASING: 'airing', FINISHED: 'finished', NOT_YET_RELEASED: 'upcoming' };
+  return {
+    id: Number(raw?.idMal),
+    title_en: raw?.title?.english || raw?.title?.romaji || 'Untitled Anime',
+    poster_url: raw?.coverImage?.extraLarge || raw?.coverImage?.large || null,
+    status: statusMap[raw?.status] || 'finished',
+    total_episodes: typeof raw?.episodes === 'number' ? raw.episodes : null,
+    age_rating: raw?.isAdult ? 'R-18+' : null,
+  };
+}
+
+function mapJikanCard(raw) {
+  const status = String(raw?.status ?? '').toLowerCase();
+  return {
+    id: Number(raw?.mal_id),
+    title_en: raw?.title_english || raw?.title || 'Untitled Anime',
+    poster_url:
+      raw?.images?.webp?.large_image_url ||
+      raw?.images?.jpg?.large_image_url ||
+      raw?.images?.jpg?.image_url ||
+      null,
+    status: status.includes('currently airing')
+      ? 'airing'
+      : status.includes('not yet aired')
+        ? 'upcoming'
+        : 'finished',
+    total_episodes: typeof raw?.episodes === 'number' ? raw.episodes : null,
+    age_rating: raw?.rating || null,
+  };
+}
+
+async function fetchAniListFallback(activeTab, initialQuery) {
+  const variables = initialQuery
+    ? { page: 1, perPage: 24, search: initialQuery, sort: ['SEARCH_MATCH'] }
+    : activeTab === 'top'
+      ? { page: 1, perPage: 24, sort: ['SCORE_DESC'] }
+      : { page: 1, perPage: 24, sort: ['POPULARITY_DESC'], status: 'RELEASING' };
+
+  const res = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ query: ANILIST_FALLBACK_QUERY, variables }),
+  });
+  if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
+  const json = await res.json();
+  return (json?.data?.Page?.media ?? [])
+    .filter((m) => m?.idMal)
+    .map(mapAniListCard);
+}
+
+async function fetchJikanFallback(activeTab, initialQuery) {
+  const endpoint = initialQuery
+    ? `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(initialQuery)}&page=1&limit=24&sfw=true`
+    : activeTab === 'top'
+      ? 'https://api.jikan.moe/v4/top/anime?page=1&limit=24'
+      : 'https://api.jikan.moe/v4/seasons/now?page=1&limit=24';
+
+  const res = await fetch(endpoint);
+  if (!res.ok) throw new Error(`Jikan HTTP ${res.status}`);
+  const json = await res.json();
+  return (json?.data ?? []).map(mapJikanCard);
+}
+
 export default function AnimeCatalogClient({ items, activeTab, initialQuery, fetchError }) {
   const { t } = useApp();
   const router = useRouter();
@@ -34,44 +115,28 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
     let cancelled = false;
     setLoadingFallback(true);
 
-    const endpoint = initialQuery
-      ? `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(initialQuery)}&page=1&limit=24&sfw=true`
-      : activeTab === 'top'
-        ? 'https://api.jikan.moe/v4/top/anime?page=1&limit=24'
-        : 'https://api.jikan.moe/v4/seasons/now?page=1&limit=24';
-
-    fetch(endpoint)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json) => {
-        if (cancelled) return;
-        const mapped = (json?.data ?? []).map((raw) => ({
-          id: Number(raw.mal_id),
-          title_en: raw?.title_english || raw?.title || 'Untitled Anime',
-          poster_url:
-            raw?.images?.webp?.large_image_url ||
-            raw?.images?.jpg?.large_image_url ||
-            raw?.images?.jpg?.image_url ||
-            null,
-          status: String(raw?.status ?? '').toLowerCase().includes('currently airing')
-            ? 'airing'
-            : String(raw?.status ?? '').toLowerCase().includes('not yet aired')
-              ? 'upcoming'
-              : 'finished',
-          total_episodes: typeof raw?.episodes === 'number' ? raw.episodes : null,
-          age_rating: raw?.rating || null,
-        }));
-        if (mapped.length > 0) {
-          setClientItems(mapped);
-          setClientError('');
+    (async () => {
+      let mapped = [];
+      try {
+        mapped = await fetchAniListFallback(activeTab, initialQuery);
+      } catch {
+        // try Jikan as a last resort
+      }
+      if (mapped.length === 0) {
+        try {
+          mapped = await fetchJikanFallback(activeTab, initialQuery);
+        } catch {
+          mapped = [];
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoadingFallback(false);
-      });
+      }
+      if (cancelled) return;
+      if (mapped.length > 0) {
+        setClientItems(mapped);
+        setClientError('');
+      }
+    })().finally(() => {
+      if (!cancelled) setLoadingFallback(false);
+    });
 
     return () => {
       cancelled = true;
