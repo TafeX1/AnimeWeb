@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useApp } from './AppProviders';
@@ -19,6 +19,64 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
   const { t } = useApp();
   const router = useRouter();
   const [query, setQuery] = useState(initialQuery || '');
+  const [clientItems, setClientItems] = useState(items);
+  const [clientError, setClientError] = useState(fetchError);
+  const [loadingFallback, setLoadingFallback] = useState(false);
+
+  useEffect(() => {
+    setClientItems(items);
+    setClientError(fetchError);
+  }, [items, fetchError]);
+
+  useEffect(() => {
+    if (!fetchError && items.length > 0) return;
+
+    let cancelled = false;
+    setLoadingFallback(true);
+
+    const endpoint = initialQuery
+      ? `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(initialQuery)}&page=1&limit=24&sfw=true`
+      : activeTab === 'top'
+        ? 'https://api.jikan.moe/v4/top/anime?page=1&limit=24'
+        : 'https://api.jikan.moe/v4/seasons/now?page=1&limit=24';
+
+    fetch(endpoint)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelled) return;
+        const mapped = (json?.data ?? []).map((raw) => ({
+          id: Number(raw.mal_id),
+          title_en: raw?.title_english || raw?.title || 'Untitled Anime',
+          poster_url:
+            raw?.images?.webp?.large_image_url ||
+            raw?.images?.jpg?.large_image_url ||
+            raw?.images?.jpg?.image_url ||
+            null,
+          status: String(raw?.status ?? '').toLowerCase().includes('currently airing')
+            ? 'airing'
+            : String(raw?.status ?? '').toLowerCase().includes('not yet aired')
+              ? 'upcoming'
+              : 'finished',
+          total_episodes: typeof raw?.episodes === 'number' ? raw.episodes : null,
+          age_rating: raw?.rating || null,
+        }));
+        if (mapped.length > 0) {
+          setClientItems(mapped);
+          setClientError('');
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingFallback(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, fetchError, initialQuery, items.length]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -93,15 +151,19 @@ export default function AnimeCatalogClient({ items, activeTab, initialQuery, fet
         </div>
       </section>
 
-      {fetchError && <div className="alert-box alert-danger">{fetchError}</div>}
+      {clientError && !loadingFallback && <div className="alert-box alert-danger">{clientError}</div>}
 
-      {items.length === 0 ? (
+      {loadingFallback ? (
+        <div className="surface-card">
+          <p className="muted-text" style={{ margin: 0 }}>Loading anime...</p>
+        </div>
+      ) : clientItems.length === 0 ? (
         <div className="surface-card">
           <p className="muted-text" style={{ margin: 0 }}>{t('noResults')}</p>
         </div>
       ) : (
         <section className="anime-grid">
-          {items.map((anime) => (
+          {clientItems.map((anime) => (
             <Link key={anime.id} href={`/anime/${anime.id}`} className="anime-card">
               <div className="anime-card-poster-wrap">
                 {anime.poster_url && (

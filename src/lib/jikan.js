@@ -11,45 +11,22 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Fetches from Jikan v4 with Next.js caching, polite 429 rate-limit retry,
- * User-Agent header, and timeout.
- */
-async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS, retries = 2 } = {}) {
+async function fetchJikan(endpoint, { revalidate = DEFAULT_REVALIDATE_SECONDS } = {}) {
   const url = `${JIKAN_BASE_URL}${endpoint}`;
+  const res = await fetch(url, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'AnimeWeb-Community/1.0 (+https://animeweb-sandy.vercel.app)',
+    },
+    signal: AbortSignal.timeout(3500),
+    next: { revalidate },
+  });
 
-  for (let attempt = 0; attempt <= retries; attempt += 1) {
-    try {
-      const res = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'AnimeWeb-Community/1.0 (+https://animeweb-sandy.vercel.app)',
-        },
-        signal: AbortSignal.timeout(8000),
-        next: { revalidate },
-      });
-
-      if (res.status === 429 && attempt < retries) {
-        const retryAfter = Number(res.headers.get('retry-after')) || 1;
-        await delay(Math.min(retryAfter * 1000, 3000));
-        continue;
-      }
-
-      if (!res.ok) {
-        throw new Error(`Jikan API error (${res.status}) for ${endpoint}`);
-      }
-
-      return res.json();
-    } catch (err) {
-      if (attempt < retries) {
-        await delay(600 * (attempt + 1));
-        continue;
-      }
-      throw err;
-    }
+  if (!res.ok) {
+    throw new Error(`Jikan API error (${res.status}) for ${endpoint}`);
   }
 
-  throw new Error(`Jikan API rate-limit exceeded for ${endpoint}`);
+  return res.json();
 }
 
 function mapJikanStatus(rawStatus) {
@@ -192,7 +169,7 @@ async function fetchAniList(query, variables) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(4500),
     next: { revalidate: DEFAULT_REVALIDATE_SECONDS },
   });
   if (!res.ok) throw new Error(`AniList fallback error (${res.status})`);
