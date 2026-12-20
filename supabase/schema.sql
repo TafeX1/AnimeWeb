@@ -140,6 +140,14 @@ returns text language sql stable security definer as $$
   select role from public.profiles where id = auth.uid();
 $$;
 
+create or replace function public.can_post()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and is_banned = false
+  );
+$$;
+
 alter table public.profiles enable row level security;
 alter table public.anime enable row level security;
 alter table public.episodes enable row level security;
@@ -174,7 +182,7 @@ create policy "Users manage own list" on public.user_anime_lists for all to auth
 create policy "Auth can read approved comments" on public.comments for select to authenticated
   using (moderation_status = 'approved' or author_id = auth.uid() or public.current_user_role() in ('mod','admin','owner'));
 create policy "Users insert own comments" on public.comments for insert to authenticated
-  with check (author_id = auth.uid());
+  with check (author_id = auth.uid() and public.can_post());
 create policy "Users update own or mods moderate" on public.comments for update to authenticated
   using (author_id = auth.uid() or public.current_user_role() in ('mod','admin','owner'));
 create policy "Users delete own or mods delete" on public.comments for delete to authenticated
@@ -183,12 +191,12 @@ create policy "Users delete own or mods delete" on public.comments for delete to
 -- Comment Votes
 create policy "Auth can read votes" on public.comment_votes for select to authenticated using (true);
 create policy "Users manage own votes" on public.comment_votes for all to authenticated
-  using (user_id = auth.uid()) with check (user_id = auth.uid());
+  using (user_id = auth.uid()) with check (user_id = auth.uid() and public.can_post());
 
 -- Live Chat: Authenticated only
 create policy "Auth can read live chat" on public.live_chat_messages for select to authenticated using (is_deleted = false or public.current_user_role() in ('mod','admin','owner'));
 create policy "Users send live chat" on public.live_chat_messages for insert to authenticated
-  with check (author_id = auth.uid());
+  with check (author_id = auth.uid() and public.can_post());
 create policy "Mods delete live chat" on public.live_chat_messages for update to authenticated
   using (author_id = auth.uid() or public.current_user_role() in ('mod','admin','owner'));
 

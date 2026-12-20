@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+
+# Environment variables (keep .env.example tracked)
+.env*
+!.env.example
+
+# Local AI / Agent tooling
+.claude/
+AGENTS.md
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
